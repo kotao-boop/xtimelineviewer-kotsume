@@ -214,7 +214,7 @@ function makeTweet(document, text) {
     return { article, textElement };
 }
 
-async function loadContent({ auto = false, provider = 'google', language = 'ja-JP', pageLanguage = language, sendMessage }) {
+async function loadContent({ auto = false, consent = true, provider = 'google', language = 'ja-JP', pageLanguage = language, sendMessage }) {
     const source = fs.readFileSync(
         path.join(__dirname, '..', 'extensions', 'xtv-translator', 'content.js'),
         'utf8'
@@ -224,18 +224,26 @@ async function loadContent({ auto = false, provider = 'google', language = 'ja-J
     document.documentElement.setAttribute('data-xtv-translation-language', language);
     const observers = [];
     const values = {
-        xtv_translation_external_consent_v1: true,
+        xtv_translation_external_consent_v1: consent,
         xtv_auto_translate: auto,
         xtv_translation_provider_v1: provider
     };
+    let onSettingsChanged;
     const chrome = {
         runtime: { lastError: null, sendMessage },
         storage: {
             local: {
                 get(keys, callback) { callback(Object.fromEntries(keys.map(key => [key, values[key]]))); },
-                set(changes, callback) { Object.assign(values, changes); callback?.(); }
+                set(changes, callback) {
+                    const changed = Object.fromEntries(Object.entries(changes)
+                        .filter(([key, value]) => values[key] !== value)
+                        .map(([key, value]) => [key, { oldValue: values[key], newValue: value }]));
+                    Object.assign(values, changes);
+                    if (Object.keys(changed).length) onSettingsChanged?.(changed, 'local');
+                    callback?.();
+                }
             },
-            onChanged: { addListener() {} }
+            onChanged: { addListener(handler) { onSettingsChanged = handler; } }
         }
     };
     class MockMutationObserver {
@@ -340,6 +348,23 @@ async function testFailureCanBeRetriedManually() {
     assert.equal(calls, 2);
     assert.equal(tweet.article.querySelector('.xtv-trans-body')?.innerText, '再試行成功');
     assert.equal(env.document.documentElement.getAttribute('data-xtv-translation-health'), 'ready');
+}
+
+async function testFirstConsentTranslatesClickedPost() {
+    let calls = 0;
+    const env = await loadContent({ consent: false, sendMessage(_request, callback) {
+        calls++;
+        callback({ success: true, translatedText: 'おはよう。', detectedLang: 'en' });
+    } });
+    const tweet = makeTweet(env.document, 'Good morning.');
+    env.observer.trigger();
+    await waitUntil(() => tweet.article.querySelector('.xtv-manual-btn'));
+    tweet.article.querySelector('.xtv-manual-btn').dispatchEvent({ type: 'click' });
+    assert.equal(calls, 0);
+    env.document.querySelector('.xtv-consent-accept').dispatchEvent({ type: 'click' });
+    await waitUntil(() => tweet.article.querySelector('.xtv-trans-body'));
+    assert.equal(tweet.article.querySelector('.xtv-trans-body').innerText, 'おはよう。');
+    assert.equal(calls, 1);
 }
 
 async function testGoogleProviderCanBeDisabled() {
@@ -639,6 +664,7 @@ async function run() {
     await testVisibleLanguageAndDeferredRetry();
     await testStaleTranslationIsDiscarded();
     await testFailureCanBeRetriedManually();
+    await testFirstConsentTranslatesClickedPost();
     await testGoogleProviderCanBeDisabled();
     await testCacheSeparatesLanguageAndIsBounded();
 
