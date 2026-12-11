@@ -49,7 +49,10 @@
             waiting: '翻訳の順番を待っています',
             rateLimited: '翻訳先の通信制限で休止中です。時間を空けて再開します。',
             failed: '翻訳できませんでした。通信状態を確認して再試行してください。',
-            unavailable: '翻訳機能を利用できません。アプリを再起動してください。',
+            unavailable: '翻訳拡張から応答がありません。設定の「拡張機能」で読み込み状態を確認してください。',
+            timeout: '翻訳の応答が時間内に届きませんでした。少し待って再試行してください。',
+            response: '翻訳結果を読み取れませんでした。時間をおいて再試行してください。',
+            http: '翻訳サービスがリクエストを受け付けませんでした。',
             providerDisabled: 'Google方式は無効です。別の翻訳拡張を使うか、設定で有効にしてください。',
             tooLong: '投稿が長すぎるため翻訳できません。',
             retry: '翻訳を再試行',
@@ -81,7 +84,10 @@
             waiting: 'Waiting for translation',
             rateLimited: 'Translation is rate limited. It will resume after a pause.',
             failed: 'Translation failed. Check your connection and try again.',
-            unavailable: 'Translation is unavailable. Please restart the app.',
+            unavailable: 'The translator extension did not respond. Check its status in Settings → Extensions.',
+            timeout: 'Translation timed out. Wait a moment and retry.',
+            response: 'The translation result could not be read. Try again later.',
+            http: 'The translation service did not accept the request.',
             providerDisabled: 'The Google method is disabled. Use another translation extension or enable it in settings.',
             tooLong: 'This post is too long to translate.',
             retry: 'Retry translation',
@@ -329,7 +335,11 @@
             timeoutId = setTimeout(() => finish({ text: null, lang: '', error: 'Translation timed out.', code: 'timeout' }), translationTimeoutMs);
             try { api.runtime.sendMessage({ action: 'translate', text, targetLang }, (response) => {
                 if (completed) return;
-                if (api.runtime.lastError || !response?.success) {
+                if (api.runtime.lastError || !response) {
+                    finish({ text: null, lang: '', code: 'unavailable' });
+                    return;
+                }
+                if (!response.success) {
                     finish({ text: null, lang: '', error: response?.error || 'Translation failed.', code: response?.code || 'network', retryAt: response?.retryAt || 0 });
                     return;
                 }
@@ -387,8 +397,9 @@
             } else if (result?.code === 'provider_disabled') {
                 showStatus(tweet, textEl, text.providerDisabled);
             } else {
-                showStatus(tweet, textEl, result?.code === 'input' ? text.tooLong :
-                    result?.code === 'unavailable' ? text.unavailable : text.failed);
+                const messages = { input: text.tooLong, unavailable: text.unavailable,
+                    timeout: text.timeout, response: text.response, http: text.http };
+                showStatus(tweet, textEl, messages[result?.code] || text.failed);
                 showTranslateButton(tweet, textEl, rawText, generation, true);
             }
             return;
@@ -609,11 +620,14 @@
     chromeApi?.storage?.onChanged?.addListener(async (changes, areaName) => {
         if (areaName !== 'local' || (!changes[translationConsentKey] && !changes[autoTranslateKey] && !changes[translationProviderKey])) return;
         const settings = await readStoredSettings();
+        // Granting consent alone keeps the clicked post and its pending translation valid.
+        const needsRefresh = autoTranslateEnabled !== settings.auto ||
+            translationProvider !== settings.provider || (translationConsent && !settings.consent);
         translationConsent = settings.consent;
         autoTranslateEnabled = settings.auto;
         translationProvider = settings.provider;
         if (!translationConsent) translationCache.clear();
-        refreshTranslationUi();
+        if (needsRefresh) refreshTranslationUi();
     });
 
     async function init() {

@@ -580,7 +580,11 @@ namespace XTimelineViewer.Views
                 bool on = message == "editing:true";
                 bool changed = on ? _composingWebViews.Add(senderWebView)
                                   : _composingWebViews.Remove(senderWebView);
-                if (changed) UpdateAnyComposing();
+                if (changed)
+                {
+                    EvaluateHardReloadPause(senderWebView);
+                    UpdateAnyComposing();
+                }
                 return;
             }
 

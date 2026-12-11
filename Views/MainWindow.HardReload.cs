@@ -36,12 +36,17 @@ namespace XTimelineViewer.Views
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(cfg.HardReloadInterval) };
             timer.Tick += (_, _) =>
             {
+                if (ShouldPauseHardReload(wv))
+                {
+                    timer.Stop();
+                    return;
+                }
                 wv.CoreWebView2?.Reload();
                 _hardReloadStartTimes[wv] = DateTimeOffset.Now;
             };
             _hardReloadStartTimes[wv] = DateTimeOffset.Now;
-            timer.Start();
             _hardReloadTimers[wv] = timer;
+            EvaluateHardReloadPause(wv);
         }
 
         private void StopHardReloadTimer(WebView2 wv)
@@ -78,10 +83,13 @@ namespace XTimelineViewer.Views
             }
         }
 
+        private bool ShouldPauseHardReload(WebView2 wv) =>
+            _composingWebViews.Contains(wv) || _pointerOverWebViews.Contains(wv) || _urlDivergedWebViews.Contains(wv);
+
         private void EvaluateHardReloadPause(WebView2 wv)
         {
             if (!_hardReloadTimers.TryGetValue(wv, out var t)) return;
-            bool shouldPause = _pointerOverWebViews.Contains(wv) || _urlDivergedWebViews.Contains(wv);
+            bool shouldPause = ShouldPauseHardReload(wv);
             if (shouldPause && t.IsEnabled)
                 t.Stop();
             else if (!shouldPause && !t.IsEnabled)

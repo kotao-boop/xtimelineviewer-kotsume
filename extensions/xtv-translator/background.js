@@ -144,7 +144,12 @@ async function translate(text, targetLang) {
                 }
                 return failure('http', `HTTP error! status: ${response.status}`);
             }
-            const data = await response.json();
+            let data;
+            try { data = await response.json(); }
+            catch (error) {
+                if (!(error instanceof SyntaxError)) throw error;
+                return failure('response', 'Invalid translation response.');
+            }
             const translatedText = Array.isArray(data?.[0])
                 ? data[0].map(part => Array.isArray(part) && typeof part[0] === 'string' ? part[0] : '').join('') : '';
             if (!translatedText) return failure('response', 'Translation response is empty.');
